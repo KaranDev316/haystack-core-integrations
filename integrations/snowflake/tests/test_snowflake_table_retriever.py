@@ -443,6 +443,41 @@ class TestSnowflakeTableRetriever:
         expected_uri = f"snowflake://test_user:test_api_key@test_account/test_db?login_timeout={custom_timeout}"
         assert uri == expected_uri
 
+    def test_role_serialization(self) -> None:
+        table_retriever = SnowflakeTableRetriever(user="test_user", account="test_account", role="ANALYST")
+
+        serialized = table_retriever.to_dict()
+        assert serialized["init_parameters"]["role"] == "ANALYST"
+        assert SnowflakeTableRetriever.from_dict(serialized).role == "ANALYST"
+
+    @pytest.mark.parametrize(
+        "role, expected_param",
+        [("ANALYST", "&role=ANALYST"), ("R&D = Team", "&role=R%26D+%3D+Team")],
+    )
+    def test_role_in_uri(self, retriever: SnowflakeTableRetriever, role: str, expected_param: str) -> None:
+        assert "role=" not in retriever._snowflake_uri_constructor()
+
+        retriever.role = role
+        assert expected_param in retriever._snowflake_uri_constructor()
+
+    @pytest.mark.parametrize("role", [None, "ANALYST"])
+    def test_role_in_connector_params(self, mocker: Mock, role: str | None) -> None:
+        mock_connect = mocker.patch("snowflake.connector.connect")
+        mock_connect.return_value.cursor.return_value.description = [("COL",)]
+        mock_connect.return_value.cursor.return_value.fetchall.return_value = [(1,)]
+        table_retriever = SnowflakeTableRetriever(
+            user="test_user",
+            account="test_account",
+            authenticator="SNOWFLAKE_JWT",
+            private_key_file=Secret.from_token("/path/to/key.pem"),
+            role=role,
+        )
+
+        table_retriever.run(query="SELECT 1")
+
+        # one call for the connection test in warm_up, one for the query
+        assert [call.kwargs.get("role") for call in mock_connect.call_args_list] == [role, role]
+
     def test_jwt_authentication_serialization(self, jwt_retriever: SnowflakeTableRetriever) -> None:
         serialized = jwt_retriever.to_dict()
         init_params = serialized["init_parameters"]
