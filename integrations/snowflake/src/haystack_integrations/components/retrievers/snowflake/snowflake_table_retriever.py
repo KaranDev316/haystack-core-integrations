@@ -115,6 +115,8 @@ class SnowflakeTableRetriever:
         oauth_client_secret: Secret | None = Secret.from_env_var("SNOWFLAKE_OAUTH_CLIENT_SECRET", strict=False),  # noqa: B008
         oauth_token_request_url: str | None = None,
         oauth_authorization_url: str | None = None,
+        *,
+        role: str | None = None,
     ) -> None:
         """
         Initialize SnowflakeTableRetriever with connection and authentication parameters.
@@ -139,6 +141,8 @@ class SnowflakeTableRetriever:
             Required for OAUTH authentication.
         :param oauth_token_request_url: OAuth token request URL for Client Credentials flow.
         :param oauth_authorization_url: OAuth authorization URL for Authorization Code flow.
+        :param role: Name of the Snowflake role to use for the connection.
+            If not provided, Snowflake uses the default role of the user.
         """
 
         self.user = user
@@ -156,6 +160,7 @@ class SnowflakeTableRetriever:
         self.oauth_client_secret = oauth_client_secret
         self.oauth_token_request_url = oauth_token_request_url
         self.oauth_authorization_url = oauth_authorization_url
+        self.role = role
         self.authenticator_handler: SnowflakeAuthenticator | None = None
         self._warmed_up = False
 
@@ -177,7 +182,9 @@ class SnowflakeTableRetriever:
         )
 
         # Test connection during initialization to verify credentials
-        if not self.authenticator_handler.test_connection(user=self.user, account=self.account, database=self.database):
+        if not self.authenticator_handler.test_connection(
+            user=self.user, account=self.account, database=self.database, role=self.role
+        ):
             msg = "Failed to connect to Snowflake with provided credentials"
             raise ConnectionError(msg)
 
@@ -201,6 +208,7 @@ class SnowflakeTableRetriever:
             "authenticator": self.authenticator,
             "oauth_token_request_url": self.oauth_token_request_url,
             "oauth_authorization_url": self.oauth_authorization_url,
+            "role": self.role,
             "api_key": self.api_key.to_dict() if self.api_key else None,
             "private_key_file": self.private_key_file.to_dict() if self.private_key_file else None,
             "private_key_file_pwd": self.private_key_file_pwd.to_dict() if self.private_key_file_pwd else None,
@@ -274,6 +282,8 @@ class SnowflakeTableRetriever:
         params = []
         if self.warehouse:
             params.append(f"warehouse={self.warehouse}")
+        if self.role:
+            params.append(f"role={quote_plus(self.role)}")
         params.append(f"login_timeout={self.login_timeout}")
 
         # Add authentication-specific parameters (pass user for JWT ADBC support)
@@ -363,6 +373,8 @@ class SnowflakeTableRetriever:
                 conn_params["schema"] = self.db_schema
             if self.warehouse:
                 conn_params["warehouse"] = self.warehouse
+            if self.role:
+                conn_params["role"] = self.role
 
             # Add JWT-specific parameters
             if self.authenticator == "SNOWFLAKE_JWT":
